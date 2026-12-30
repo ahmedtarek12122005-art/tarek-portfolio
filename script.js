@@ -4,6 +4,7 @@
   // Keep in sync with the email address displayed in index.html.
   const CONTACT_EMAIL = 'tarek@example.com';
   const THEME_STORAGE_KEY = 'tarek-theme';
+  const SNOW_STORAGE_KEY = 'tarek-snow';
   const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
   document.documentElement.classList.add('js-enabled');
@@ -13,41 +14,50 @@
   const navLinks = nav ? Array.from(nav.querySelectorAll('.nav-link')) : [];
   const menuToggle = document.getElementById('menu-toggle');
   const themeToggle = document.getElementById('theme-toggle');
+  const snowToggle = document.getElementById('snow-toggle');
+  const snowToggleLabel = snowToggle ? snowToggle.querySelector('.snow-toggle-label') : null;
+  const snowCanvas = document.getElementById('snow-canvas');
   const copyEmailBtn = document.getElementById('copy-email-btn');
   const copyStatus = document.getElementById('copy-status');
   const contactForm = document.getElementById('contact-form');
   const formFeedback = document.getElementById('form-feedback');
   const yearEl = document.getElementById('year');
 
+  const prefersReducedMotion =
+    window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
   // Dynamic copyright year
   if (yearEl) {
     yearEl.textContent = String(new Date().getFullYear());
   }
 
-  // Theme switcher
-  function getStoredTheme() {
+  // Safe localStorage helpers
+  function readStorage(key) {
     try {
-      const value = window.localStorage.getItem(THEME_STORAGE_KEY);
-      return value === 'dark' || value === 'light' ? value : null;
+      return window.localStorage.getItem(key);
     } catch {
       return null;
     }
   }
 
-  function storeTheme(theme) {
+  function writeStorage(key, value) {
     try {
-      window.localStorage.setItem(THEME_STORAGE_KEY, theme);
+      window.localStorage.setItem(key, value);
     } catch {
       // Ignore storage errors (e.g., private mode restrictions).
     }
   }
 
+  // Theme switcher
+  let currentTheme = 'light';
+
   function applyTheme(theme) {
-    const isDark = theme === 'dark';
-    document.documentElement.setAttribute('data-theme', theme);
+    currentTheme = theme === 'dark' ? 'dark' : 'light';
+    const isDark = currentTheme === 'dark';
+    document.documentElement.setAttribute('data-theme', currentTheme);
     const metaTheme = document.querySelector('meta[name="theme-color"]');
     if (metaTheme) {
-      metaTheme.setAttribute('content', isDark ? '#0b1120' : '#f8fafc');
+      metaTheme.setAttribute('content', isDark ? '#07140f' : '#fbfaf6');
     }
     if (themeToggle) {
       themeToggle.setAttribute('aria-pressed', String(isDark));
@@ -58,18 +68,181 @@
     }
   }
 
+  const storedTheme = readStorage(THEME_STORAGE_KEY);
   const prefersDarkQuery =
     window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)');
   const initialTheme =
-    getStoredTheme() || (prefersDarkQuery && prefersDarkQuery.matches ? 'dark' : 'light');
+    storedTheme === 'dark' || storedTheme === 'light'
+      ? storedTheme
+      : prefersDarkQuery && prefersDarkQuery.matches
+        ? 'dark'
+        : 'light';
   applyTheme(initialTheme);
 
   if (themeToggle) {
     themeToggle.addEventListener('click', function () {
-      const current = document.documentElement.getAttribute('data-theme');
-      const next = current === 'dark' ? 'light' : 'dark';
+      const next = currentTheme === 'dark' ? 'light' : 'dark';
       applyTheme(next);
-      storeTheme(next);
+      writeStorage(THEME_STORAGE_KEY, next);
+    });
+  }
+
+  // Snow Canvas & Festive Motion Controller
+  let isSnowEnabled = (function () {
+    const saved = readStorage(SNOW_STORAGE_KEY);
+    if (saved === 'on') return true;
+    if (saved === 'off') return false;
+    return !prefersReducedMotion;
+  })();
+
+  let snowRafId = null;
+  let snowLastTime = 0;
+  let snowflakes = [];
+  let snowWidth = 0;
+  let snowHeight = 0;
+  let snowCtx = snowCanvas && snowCanvas.getContext ? snowCanvas.getContext('2d') : null;
+
+  function createFlake(randomY) {
+    const isGold = Math.random() < 0.16;
+    return {
+      x: Math.random() * snowWidth,
+      y: randomY ? Math.random() * snowHeight : -10 - Math.random() * 40,
+      radius: isGold ? 1.4 + Math.random() * 1.8 : 1.5 + Math.random() * 2.8,
+      speedY: 22 + Math.random() * 40,
+      driftAmp: 12 + Math.random() * 20,
+      driftSpeed: 0.4 + Math.random() * 0.7,
+      phase: Math.random() * Math.PI * 2,
+      alpha: isGold ? 0.45 + Math.random() * 0.35 : 0.35 + Math.random() * 0.45,
+      isGold: isGold,
+    };
+  }
+
+  function resizeSnowCanvas() {
+    if (!snowCanvas || !snowCtx) return;
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    snowWidth = window.innerWidth;
+    snowHeight = window.innerHeight;
+    snowCanvas.width = Math.round(snowWidth * dpr);
+    snowCanvas.height = Math.round(snowHeight * dpr);
+    snowCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+    const targetCount = snowWidth < 768 ? 30 : 62;
+    if (snowflakes.length < targetCount) {
+      while (snowflakes.length < targetCount) {
+        snowflakes.push(createFlake(true));
+      }
+    } else if (snowflakes.length > targetCount) {
+      snowflakes.length = targetCount;
+    }
+  }
+
+  function clearSnowCanvas() {
+    if (!snowCtx || !snowCanvas) return;
+    snowCtx.clearRect(0, 0, snowWidth || window.innerWidth, snowHeight || window.innerHeight);
+  }
+
+  function stopSnowLoop() {
+    if (snowRafId !== null) {
+      window.cancelAnimationFrame(snowRafId);
+      snowRafId = null;
+    }
+    snowLastTime = 0;
+  }
+
+  function drawSnowFrame(timestamp) {
+    if (!isSnowEnabled || document.hidden || !snowCtx) {
+      stopSnowLoop();
+      return;
+    }
+
+    if (!snowLastTime) {
+      snowLastTime = timestamp;
+    }
+    const dt = Math.min((timestamp - snowLastTime) / 1000, 0.05);
+    snowLastTime = timestamp;
+
+    snowCtx.clearRect(0, 0, snowWidth, snowHeight);
+
+    const isDark = currentTheme === 'dark';
+    const whiteRgb = isDark ? '248, 250, 252' : '92, 128, 112';
+    const goldRgb = isDark ? '240, 199, 94' : '198, 146, 44';
+
+    for (let i = 0; i < snowflakes.length; i += 1) {
+      const f = snowflakes[i];
+      f.y += f.speedY * dt;
+      f.phase += f.driftSpeed * dt;
+      const drawX = f.x + Math.sin(f.phase) * f.driftAmp;
+
+      if (f.y - f.radius > snowHeight) {
+        snowflakes[i] = createFlake(false);
+        continue;
+      }
+
+      snowCtx.beginPath();
+      snowCtx.arc(drawX, f.y, f.radius, 0, Math.PI * 2);
+      snowCtx.fillStyle =
+        'rgba(' + (f.isGold ? goldRgb : whiteRgb) + ', ' + f.alpha.toFixed(2) + ')';
+      snowCtx.fill();
+    }
+
+    snowRafId = window.requestAnimationFrame(drawSnowFrame);
+  }
+
+  function startSnowLoop() {
+    if (!snowCtx || !isSnowEnabled || document.hidden || snowRafId !== null) return;
+    if (!snowWidth || !snowHeight) {
+      resizeSnowCanvas();
+    }
+    snowRafId = window.requestAnimationFrame(drawSnowFrame);
+  }
+
+  function applySnowState(enabled) {
+    isSnowEnabled = enabled;
+    document.documentElement.classList.toggle('festive-paused', !enabled);
+    if (snowToggle) {
+      snowToggle.setAttribute('aria-pressed', String(enabled));
+      snowToggle.setAttribute(
+        'aria-label',
+        enabled ? 'Pause snow and holiday animations' : 'Enable snow and holiday animations'
+      );
+    }
+    if (snowToggleLabel) {
+      snowToggleLabel.textContent = enabled ? 'Snow On' : 'Snow Off';
+    }
+    if (enabled) {
+      startSnowLoop();
+    } else {
+      stopSnowLoop();
+      clearSnowCanvas();
+    }
+  }
+
+  if (snowCanvas && snowCtx) {
+    resizeSnowCanvas();
+    let resizeTimer = null;
+    window.addEventListener('resize', function () {
+      if (resizeTimer) {
+        window.clearTimeout(resizeTimer);
+      }
+      resizeTimer = window.setTimeout(resizeSnowCanvas, 160);
+    });
+
+    document.addEventListener('visibilitychange', function () {
+      if (document.hidden) {
+        stopSnowLoop();
+      } else if (isSnowEnabled) {
+        startSnowLoop();
+      }
+    });
+  }
+
+  applySnowState(isSnowEnabled);
+
+  if (snowToggle) {
+    snowToggle.addEventListener('click', function () {
+      const next = !isSnowEnabled;
+      applySnowState(next);
+      writeStorage(SNOW_STORAGE_KEY, next ? 'on' : 'off');
     });
   }
 
@@ -127,8 +300,6 @@
 
   // Scroll reveal animations
   const revealElements = Array.from(document.querySelectorAll('.reveal'));
-  const prefersReducedMotion =
-    window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
   function showAllReveals() {
     revealElements.forEach(function (el) {
